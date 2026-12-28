@@ -1,0 +1,65 @@
+name: Avanti CI
+
+# The one required check for this repository (LANDPATH 5 row 4, HAND-OUT 1549). The repository holds no code: it
+# reserves the vendor name on Packagist with a metapackage. So the check proves the two things that matter here:
+# composer.json is valid JSON and still a requirement-free metapackage, and nothing else has been added beside the
+# two files. No secret, no install, no network beyond the checkout; self-hosted pool only.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  validate:
+    name: Validate
+    runs-on: [self-hosted, avanti-ci]
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: /usr/bin/bash --noprofile --norc -eo pipefail {0}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: composer.json is a requirement-free metapackage
+        run: |
+          /usr/bin/python3 -I - <<'PY'
+          import json
+          import sys
+
+          with open("composer.json", encoding="utf-8") as handle:
+              data = json.load(handle)
+
+          errors = []
+          if data.get("type") != "metapackage":
+              errors.append("type is not metapackage")
+          if data.get("require") not in ({}, None):
+              errors.append("require is not empty")
+          if "autoload" in data or "scripts" in data:
+              errors.append("autoload or scripts present")
+          if not str(data.get("name", "")).startswith("avanti-mind/"):
+              errors.append("name is outside the avanti-mind vendor")
+
+          for error in errors:
+              print(f"::error::composer.json: {error}")
+          sys.exit(1 if errors else 0)
+          PY
+
+      - name: Nothing but the reservation files
+        run: |
+          unexpected="$(/usr/bin/git ls-files | /usr/bin/grep -v -x -E 'README\.md|composer\.json|\.github/workflows/ci\.yml' || true)"
+          if [[ -n "${unexpected}" ]]; then
+            echo "::error::files beyond the reservation: ${unexpected}"
+            exit 1
+          fi
